@@ -5,9 +5,8 @@ import io
 import json
 import time
 import zipfile
-from importlib.resources import files
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NotRequired, TypedDict
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -30,7 +29,8 @@ Flujo para crear tests:
 1. Antes de redactar un test lee el recurso orbits://docs/import-format (formato de test.json).
 2. Usa list_courses y course_topics para obtener el course_id y reutilizar los nombres de temas existentes.
 3. import_test crea el test como BORRADOR (no visible para alumnos). append_questions agrega preguntas a un test existente.
-   update_question corrige enunciado, solución o dificultad de una pregunta (parte del texto actual de get_test).
+   update_question corrige enunciado, solución, dificultad, formato, config o alternativas de una pregunta
+   (parte de lo actual en get_test).
 4. Si el resultado trae ok=false con problems [{path, message}], corrige exactamente esos puntos y reintenta.
 5. set_test_published hace visible el test a los alumnos: úsalo SOLO si el usuario lo pide explícitamente.
 Análisis: test_results, course_results, student_results, tag_summary y list_attempts. Todos los ids son enteros.
@@ -113,10 +113,12 @@ def login_prompt() -> str:
 
 
 @mcp.resource("orbits://docs/import-format", mime_type="text/markdown")
-def import_format() -> str:
+async def import_format() -> str:
     """Formato del bundle de importación de tests (test.json + images/)."""
-    # shortcut: copia del doc de la API; regenerar si cambia el formato
-    return files("orbits_mcp").joinpath("test-import-format.md").read_text(encoding="utf-8")
+    # Served by the API itself so it always matches the deployed version; public, no login needed.
+    r = await api().http.get("/test/import-format")
+    raise_for_api(r)
+    return r.text
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -169,19 +171,44 @@ async def get_test(test_id: int) -> dict:
         page += 1
 
 
+class AnswerIn(TypedDict):
+    answerText: str
+    isCorrect: bool
+    feedback: NotRequired[str]
+
+
+QuestionType = Literal[
+    "single_choice", "multiple_choice", "true_false", "short_text", "numeric", "cloze", "matrix",
+    "sequence", "classify", "match", "text_edit", "canvas", "extended",
+]
+
+
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True))
 async def update_question(
     question_id: int,
     question_text: str | None = None,
     step_by_step_solution: str | None = None,
     difficulty: Literal["Easy", "Medium", "Hard"] | None = None,
+    question_type: QuestionType | None = None,
+    config: dict | None = None,
+    answers: list[AnswerIn] | None = None,
 ) -> dict:
-    """Corrige el enunciado, la solución o la dificultad de una pregunta existente (lo omitido no cambia).
+    """Corrige una pregunta existente (lo omitido no cambia).
 
-    Reemplaza el texto completo del campo: parte del valor actual (get_test) y conserva saltos de línea
-    e indentación del código. Los alumnos ven el cambio de inmediato; las notas no cambian.
+    Reemplaza el valor completo del campo: parte del valor actual (get_test) y conserva saltos de línea
+    e indentación del código. config y answers siguen orbits://docs/import-format §3.6: answers solo en
+    single_choice/multiple_choice (reemplaza todas las alternativas), config en los demás formatos.
+    Al cambiar question_type envía también su config o answers (de selección a otro formato: answers=[]).
+    Los alumnos ven el cambio de inmediato; las notas no cambian.
     """
-    body = {"questionText": question_text, "stepByStepSolution": step_by_step_solution, "difficulty": difficulty}
+    body = {
+        "questionText": question_text,
+        "stepByStepSolution": step_by_step_solution,
+        "difficulty": difficulty,
+        "questionType": question_type,
+        "config": config,
+        "answers": answers,
+    }
     body = {k: v for k, v in body.items() if v is not None}
     if not body:
         raise ToolError("Indica al menos un campo a cambiar.")

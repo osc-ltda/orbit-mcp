@@ -31,6 +31,15 @@ def test_build_bundle_puts_test_json_at_root_and_images_at_bundle_paths(tmp_path
         assert z.read("images/q1.png") == b"\x89PNG fake"
 
 
+def test_import_format_is_read_from_the_api_without_login(monkeypatch):
+    def handler(req: httpx.Request) -> httpx.Response:
+        assert req.url.path == "/api/v1/test/import-format" and "Authorization" not in req.headers
+        return httpx.Response(200, text="# Guía\n`questionType`")
+
+    monkeypatch.setattr(server, "_api", client_with(handler))  # without a PAT api() would build a real client
+    assert asyncio.run(server.import_format()) == "# Guía\n`questionType`"
+
+
 def test_expired_jwt_is_refreshed_once_on_401():
     exchanges = []
 
@@ -79,6 +88,11 @@ def test_update_question_sends_only_given_fields(monkeypatch):
     asyncio.run(server.update_question(9, question_text="def f(x):\n    return x"))
     # un null en solución o dificultad no debe viajar: la API conserva lo omitido
     assert seen == {"method": "PUT", "path": "/api/v1/question/9", "body": {"questionText": "def f(x):\n    return x"}}
+
+    # choice -> numeric: answers=[] must be sent so the API drops the old options
+    config = {"key": {"kind": "exact", "value": "4"}}
+    asyncio.run(server.update_question(9, question_type="numeric", config=config, answers=[]))
+    assert seen["body"] == {"questionType": "numeric", "config": config, "answers": []}
 
 
 def test_device_login_polls_until_authorized_and_saves_credentials(tmp_path, monkeypatch):
