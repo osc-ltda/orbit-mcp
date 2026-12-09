@@ -36,7 +36,7 @@ def test_import_format_is_read_from_the_api_without_login(monkeypatch):
         assert req.url.path == "/api/v1/test/import-format" and "Authorization" not in req.headers
         return httpx.Response(200, text="# Guía\n`questionType`")
 
-    monkeypatch.setattr(server, "_api", OrbitsClient(url=URL, pat=None, transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(server, "_api", client_with(handler))  # without a PAT api() would build a real client
     assert asyncio.run(server.import_format()) == "# Guía\n`questionType`"
 
 
