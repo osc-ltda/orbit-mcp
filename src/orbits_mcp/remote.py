@@ -13,10 +13,13 @@ logins pendientes y authorization codes viven en memoria (minutos).
 import base64
 import hashlib
 import hmac
+import html
+import io
 import json
 import os
 import secrets
 import time
+import zipfile
 from urllib.parse import quote
 
 import httpx
@@ -32,13 +35,15 @@ from mcp.server.auth.provider import (
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 
-from .client import ApiError, OrbitsClient
+from .client import ApiError, OrbitsClient, course_bundles
 
 PENDING_TTL = 600  # igual que el device code de la API
 CODE_TTL = 300
 CALLBACK_PATH = "/oauth/callback"
+DOWNLOAD_PATH = "/mcp-export"
+DOWNLOAD_TTL = 900
 
 
 def _b64(data: bytes) -> str:
@@ -47,6 +52,25 @@ def _b64(data: bytes) -> str:
 
 def _unb64(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+
+
+class _Chunks(io.RawIOBase):
+    """Destino sin seek para zipfile: junta lo escrito hasta que el stream lo despacha."""
+
+    def __init__(self):
+        self.parts: list[bytes] = []
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, b) -> int:
+        self.parts.append(bytes(b))
+        return len(b)
+
+    def take(self) -> bytes:
+        data = b"".join(self.parts)
+        self.parts.clear()
+        return data
 
 
 class OrbitsOAuthProvider(OAuthProvider):
@@ -59,6 +83,7 @@ class OrbitsOAuthProvider(OAuthProvider):
         self.codes: dict[str, tuple[AuthorizationCode, str, str | None]] = {}  # code -> (code, PAT, expiresAt)
         # shortcut: un cliente por PAT sin límite; pasar a LRU si crecen mucho los usuarios simultáneos
         self.clients: dict[str, OrbitsClient] = {}
+        self.downloads: dict[str, tuple[str, int, float]] = {}  # token -> (PAT, course_id, expira)
 
     def _sign(self, msg: str) -> str:
         return _b64(hmac.new(self.secret, msg.encode(), hashlib.sha256).digest())
@@ -150,6 +175,41 @@ class OrbitsOAuthProvider(OAuthProvider):
     async def revoke_token(self, token) -> None:
         return None
 
+    # --- Descargas: el enlace lo abre el navegador del usuario, sin el Bearer del cliente MCP ---
+
+    def new_download(self, pat: str, course_id: int) -> str:
+        now = time.time()
+        self.downloads = {k: v for k, v in self.downloads.items() if v[2] > now}
+        token = secrets.token_urlsafe(32)
+        self.downloads[token] = (pat, course_id, now + DOWNLOAD_TTL)
+        return f"{str(self.base_url).rstrip('/')}{DOWNLOAD_PATH}?token={token}"
+
+    async def download(self, request: Request) -> Response:
+        """Un .zip con el bundle de cada test del curso, en streaming: ocupa en memoria un test a la vez."""
+        entry = self.downloads.get(request.query_params.get("token", ""))
+        if not entry or entry[2] < time.time():
+            return HTMLResponse("<p>El enlace expiró. Pide uno nuevo a tu agente.</p>", status_code=404)
+        pat, course_id, _ = entry
+        bundles = course_bundles(self.client_for(pat), course_id)
+        try:  # el primer test antes de responder: sin acceso o sin API, error claro en vez de un .zip cortado
+            first = await anext(bundles, None)
+        except ApiError as e:
+            return HTMLResponse(f"<p>{html.escape(str(e))}</p>", status_code=e.status or 502)
+
+        async def body():
+            buf, item = _Chunks(), first
+            with zipfile.ZipFile(buf, "w") as z:  # ZIP_STORED: los bundles ya vienen comprimidos
+                while item:
+                    z.writestr(item[1], item[2])
+                    yield buf.take()
+                    item = await anext(bundles, None)
+            yield buf.take()
+
+        return StreamingResponse(
+            body(), media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="curso-{course_id}.zip"'},
+        )
+
     # --- Validación del access token (= PAT) ---
 
     def client_for(self, pat: str) -> OrbitsClient:
@@ -183,6 +243,7 @@ def serve() -> None:
     mcp.auth = provider
     mcp.disable(names={"login"})  # en remoto el login lo hace el cliente MCP vía OAuth
     mcp.custom_route(CALLBACK_PATH, methods=["GET"])(provider.callback)
+    mcp.custom_route(DOWNLOAD_PATH, methods=["GET"])(provider.download)
 
     @mcp.custom_route("/mcp-health", methods=["GET"])
     async def health(_: Request) -> Response:
