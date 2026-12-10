@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -77,6 +78,17 @@ def build_bundle(test: dict, image_paths: dict[str, str] | None = None, images: 
             except ValueError as e:
                 raise ToolError(f"La imagen '{bundle_path}' no es base64 válido") from e
     return buf.getvalue()
+
+
+async def course_bundles(api: "OrbitsClient", course_id: int):
+    """Bundle de importación (.zip) de cada test del curso, publicado o no: (test, nombre de archivo, zip)."""
+    tests = (await api.call("GET", "/tests", {"courseId": course_id}))["tests"]
+    for t in tests:
+        r = await api.request("GET", f"/test/{t['edutestId']}/export")
+        raise_for_api(r)
+        m = re.search(r'filename="([^"]+)"', r.headers.get("content-disposition", ""))
+        # El id va delante: dos tests pueden llamarse igual.
+        yield t, f"{t['edutestId']}-{m.group(1) if m else 'test.zip'}", r.content
 
 
 def jwt_claims(jwt: str) -> dict:

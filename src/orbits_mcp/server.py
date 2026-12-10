@@ -13,7 +13,10 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
 from mcp.types import ToolAnnotations
 
-from .client import ApiError, OrbitsClient, build_bundle, jwt_claims, poll_device_login, raise_for_api, start_device_login
+from .client import (
+    ApiError, OrbitsClient, build_bundle, course_bundles, jwt_claims, poll_device_login, raise_for_api, start_device_login,
+)
+from .remote import DOWNLOAD_TTL
 
 READ_ONLY = ToolAnnotations(read_only_hint=True)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False)
@@ -34,6 +37,8 @@ Flujo para crear tests:
 4. Si el resultado trae ok=false con problems [{path, message}], corrige exactamente esos puntos y reintenta.
 5. set_test_published hace visible el test a los alumnos: úsalo SOLO si el usuario lo pide explícitamente.
 Análisis: test_results, course_results, student_results, tag_summary y list_attempts. Todos los ids son enteros.
+Respaldo: export_course descarga todos los tests de un curso como .zip reimportables (en remoto devuelve un enlace
+de descarga: muéstraselo al usuario para que lo abra en su navegador).
 Administración (solo rol ADMIN): usuarios (find_users, get_user, create_users, update_user, set_user_password),
 inscripción por tags (list_tags, get_tag, create_tag, add_students_to_tag, remove_students_from_tag,
 link_tag_to_course, unlink_tag_from_course, delete_tag), cursos (course_access, create_course, update_course,
@@ -64,8 +69,8 @@ def _local_files_allowed() -> None:
     # En remoto, una ruta "local" sería del servidor: leer o escribir ahí expondría su disco.
     if _remote_pat():
         raise ToolError(
-            "El servidor remoto no accede a archivos locales (image_paths, save_zip_to): "
-            "envía las imágenes en `images` (base64)."
+            "El servidor remoto no accede a archivos locales (image_paths, save_zip_to, save_dir): "
+            "envía las imágenes en `images` (base64); para bajar los .zip con imágenes usa export_course."
         )
 
 
@@ -296,6 +301,45 @@ async def export_test(test_id: int, save_zip_to: str | None = None) -> dict:
         result["test"] = json.loads(z.read("test.json"))
         result["images"] = [n for n in z.namelist() if n != "test.json" and not n.endswith("/")]
     return result
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def export_course(course_id: int, save_dir: str | None = None) -> dict:
+    """Respaldo de todos los tests de un curso (publicados o no): un .zip reimportable por test (test.json + images/).
+
+    En remoto devuelve downloadUrl: un .zip con los .zip de cada test. Muéstraselo al usuario para abrirlo en su
+    navegador; vale 15 minutos y da acceso a las respuestas, así que no lo publiques.
+
+    Args:
+        course_id: curso a respaldar.
+        save_dir: (solo instalación local, obligatorio ahí) carpeta donde guardar los .zip.
+    """
+    client = api()
+    if pat := _remote_pat():
+        tests = (await client.call("GET", "/tests", {"courseId": course_id}))["tests"]
+        return {
+            "downloadUrl": mcp.auth.new_download(pat, course_id),
+            "expiresInSeconds": DOWNLOAD_TTL,
+            "tests": [
+                {"testId": t["edutestId"], "name": t["edutestName"], "published": t["published"], "questions": t["numQuestions"]}
+                for t in tests
+            ],
+        }
+    if not save_dir:
+        raise ToolError("Indica save_dir: la carpeta local donde guardar los .zip.")
+    dest = Path(save_dir).expanduser()
+    dest.mkdir(parents=True, exist_ok=True)
+    saved = []
+    async for t, name, data in course_bundles(client, course_id):
+        (dest / name).write_bytes(data)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            doc = json.loads(z.read("test.json"))
+            images = sum(1 for n in z.namelist() if n.startswith("images/") and not n.endswith("/"))
+        saved.append({
+            "testId": t["edutestId"], "name": t["edutestName"], "published": t["published"], "file": name,
+            "questions": sum(len(s.get("questions", [])) for s in doc.get("questionSets", [])), "images": images,
+        })
+    return {"savedTo": str(dest), "tests": saved}
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True))

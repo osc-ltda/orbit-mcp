@@ -111,6 +111,7 @@ Si el test tiene errores, Orbits responde con cada problema y su ubicación (`qu
 | `whoami` | lectura | Usuario, rol y URL |
 | `list_courses`, `course_topics` | lectura | Cursos y temas |
 | `list_tests`, `get_test`, `export_test` | lectura | Tests, preguntas con solución y bundle exportable |
+| `export_course` | lectura | Respaldo de todos los tests de un curso (publicados o no), un `.zip` reimportable por test. En remoto devuelve un enlace de descarga válido 15 minutos |
 | `test_results`, `course_results`, `student_results`, `tag_summary`, `list_attempts` | lectura | Resultados y estadísticas |
 | `import_test`, `append_questions` | escritura | Crea un test (borrador) o agrega preguntas; imágenes en base64 |
 | `update_question` | escritura | Corrige enunciado, solución o dificultad de una pregunta existente |
