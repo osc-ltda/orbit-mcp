@@ -496,6 +496,63 @@ async def remove_monitor_tag(user_id: int, tag_id: int) -> dict:
     return {"ok": True, "userId": user_id, "tagId": tag_id, "undo": "assign_monitor_tag"}
 
 
+@mcp.tool(annotations=WRITE, tags={"admin"})
+async def create_institution(name: str, email_postfix: str) -> dict:
+    """(Admin) Crea una institución. email_postfix es el dominio de sus correos (p. ej. «colegio.cl»)."""
+    await _admin()
+    return await api().call("POST", "/institution", json={"name": name, "email_postfix": email_postfix})
+
+
+# --- Configuración del sistema ------------------------------------------------------------
+
+
+def _fingerprint(secret: str | None) -> str | None:
+    return hashlib.sha256(secret.encode()).hexdigest() if secret else None
+
+
+@mcp.tool(annotations=READ, tags={"admin"})
+async def get_smtp_settings() -> dict:
+    """(Admin) Configuración del correo saliente (recuperar clave). No muestra la clave, solo si está configurada."""
+    await _admin()
+    return await api().call("GET", "/admin/smtp")
+
+
+@mcp.tool(annotations=IRREVERSIBLE, tags={"admin"})
+async def update_smtp_settings(host: str, port: int, username: str, from_email: str, from_name: str, use_tls: bool,
+                               password: str | None = None, confirm_token: str | None = None,
+                               ctx: Context = CurrentContext()) -> dict:
+    """(Admin) Reemplaza la configuración del correo saliente. Sin password conserva la clave guardada. Pide confirmación."""
+    claims = await _admin()
+    body = {"host": host, "port": port, "username": username, "password": password, "from_email": from_email,
+            "from_name": from_name, "use_tls": use_tls}
+    summary = (f"Cambiar el correo saliente a {username}@{host}:{port} (TLS {'sí' if use_tls else 'no'}), "
+               f"remitente «{from_name}» <{from_email}>" + (", con clave nueva." if password else ", conservando la clave."))
+    args = {**body, "password": _fingerprint(password)}  # el token se liga a la clave sin guardarla
+    if pending := await _confirm(ctx, claims, "update_smtp_settings", args, summary, confirm_token):
+        return pending
+    return await api().call("PUT", "/admin/smtp", json=body)
+
+
+@mcp.tool(annotations=READ, tags={"admin"})
+async def get_edubank_settings() -> dict:
+    """(Admin) Configuración de Edubank (edubits). No muestra la API key, solo si está configurada."""
+    await _admin()
+    return await api().call("GET", "/admin/edubank")
+
+
+@mcp.tool(annotations=IRREVERSIBLE, tags={"admin"})
+async def update_edubank_settings(api_url: str, enabled: bool, api_key: str | None = None,
+                                  confirm_token: str | None = None, ctx: Context = CurrentContext()) -> dict:
+    """(Admin) Reemplaza la configuración de Edubank. Sin api_key conserva la guardada. Pide confirmación."""
+    claims = await _admin()
+    summary = (f"Edubank {'activado' if enabled else 'DESACTIVADO'} en {api_url}"
+               + (", con API key nueva." if api_key else ", conservando la API key."))
+    args = {"api_url": api_url, "enabled": enabled, "api_key": _fingerprint(api_key)}
+    if pending := await _confirm(ctx, claims, "update_edubank_settings", args, summary, confirm_token):
+        return pending
+    return await api().call("PUT", "/admin/edubank", json={"api_url": api_url, "enabled": enabled, "api_key": api_key})
+
+
 # --- Edubits retroactivos -----------------------------------------------------------------
 
 

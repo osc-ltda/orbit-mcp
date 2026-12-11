@@ -6,7 +6,7 @@ import zipfile
 
 import httpx
 
-from orbits_mcp import server
+from orbits_mcp import content, server
 from orbits_mcp.client import OrbitsClient, build_bundle, credentials_path, poll_device_login
 
 URL = "http://orbits.test/api/v1"
@@ -93,6 +93,43 @@ def test_update_question_sends_only_given_fields(monkeypatch):
     config = {"key": {"kind": "exact", "value": "4"}}
     asyncio.run(server.update_question(9, question_type="numeric", config=config, answers=[]))
     assert seen["body"] == {"questionType": "numeric", "config": config, "answers": []}
+
+
+def test_set_question_image_validates_then_uploads_to_the_signed_url(monkeypatch):
+    png = b"\x89PNG\r\n\x1a\nfake"
+    calls = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/auth/token"):
+            return httpx.Response(200, json={"token": fake_jwt(1), "expiresIn": 3600})
+        calls.append((req.method, str(req.url), req.headers.get("content-type"), req.content))
+        if req.url.host == "s3.test":
+            return httpx.Response(s3_status)
+        return httpx.Response(200, json={"url": "https://s3.test/key?sig=1"})
+
+    monkeypatch.setattr(server, "_api", client_with(handler))
+    # un archivo que no es imagen se rechaza antes de pedir el enlace (que ya cambia la imagen en la API)
+    for bad in ("no-base64!", base64.b64encode(b"%PDF-1.4").decode()):
+        try:
+            asyncio.run(content.set_question_image(7841, bad))
+            raise AssertionError("expected ToolError")
+        except content.ToolError:
+            pass
+    assert calls == []
+
+    s3_status = 200
+    result = asyncio.run(content.set_question_image(7841, base64.b64encode(png).decode(), "q.png"))
+    assert result == {"questionId": 7841, "bytes": len(png), "contentType": "image/png"}
+    assert calls[0][:2] == ("POST", f"{URL}/question/7841/request-upload-image")
+    assert json.loads(calls[0][3]) == {"fileName": "q.png", "fileSize": len(png)}
+    assert calls[1] == ("PUT", "https://s3.test/key?sig=1", "image/png", png)
+
+    s3_status = 403
+    try:
+        asyncio.run(content.set_question_image(7841, base64.b64encode(png).decode()))
+        raise AssertionError("expected ToolError")
+    except content.ToolError as e:
+        assert "Vuelve a llamar" in str(e)
 
 
 def test_device_login_polls_until_authorized_and_saves_credentials(tmp_path, monkeypatch):
