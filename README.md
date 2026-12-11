@@ -115,7 +115,17 @@ Si el test tiene errores, Orbits responde con cada problema y su ubicación (`qu
 | `test_results`, `course_results`, `student_results`, `tag_summary`, `list_attempts` | lectura | Resultados y estadísticas |
 | `import_test`, `append_questions` | escritura | Crea un test (borrador) o agrega preguntas; imágenes en base64 |
 | `update_question` | escritura | Corrige enunciado, solución o dificultad de una pregunta existente |
+| `set_question_image`, `set_context_image` | escritura | Reemplaza la imagen de una pregunta o de un contexto (PNG, JPG o GIF en base64) |
 | `set_test_published` | destructiva | Publica o despublica un test |
+| `create_test`, `update_test` | escritura | Test vacío o de banco por temas; nombre, fechas, tiempo, edubits, orden fijo, lectura en voz alta |
+| `delete_test`, `delete_question` | confirma | Borran un test o una pregunta |
+| `test_question_sets`, `get_question`, `reorder_questions`, `create_question` | lectura / escritura | Sets por tema, una pregunta, orden y pregunta suelta |
+| `regrade_question` | confirma | Recorrige las respuestas entregadas con la clave actual |
+| `get_context`, `create_context`, `update_context` | lectura / escritura | Contextos que comparten varias preguntas |
+| `pending_grading`, `grade_answer` | lectura / escritura | Corrección con pauta de las respuestas extensas |
+| `create_topic`, `delete_topic` | escritura / confirma | Temas de un curso |
+| `upload_document`, `document_download_link` | escritura / lectura | Documentos de un curso o tema |
+| `list_students`, `course_students`, `monitor_tags`, `monitor_students` | lectura | Alumnos y tags de monitores |
 
 Recurso: `orbits://docs/import-format`, con el formato completo de `test.json`.
 </details>
@@ -151,6 +161,9 @@ Con una sesión de administrador, el agente también gestiona cuentas e inscripc
 | `grant_course_role`, `revoke_course_role` | escritura / reversible | Roles docentes (REVIEWER, TEST_CREATOR, COURSE_MANAGER) |
 | `assign_monitor_tag`, `remove_monitor_tag` | escritura / reversible | Alumnos que ve un monitor |
 | `retroactive_awards_preview`, `retroactive_awards_execute` | lectura / confirma | Edubits que no se acreditaron |
+| `create_institution` | escritura | Instituciones |
+| `get_smtp_settings`, `update_smtp_settings` | lectura / confirma | Correo saliente (nunca devuelve la clave) |
+| `get_edubank_settings`, `update_edubank_settings` | lectura / confirma | Conexión con Edubank (nunca devuelve la API key) |
 
 La API no permite borrar usuarios ni cambiar su email o su rol global, así que el MCP tampoco.
 </details>

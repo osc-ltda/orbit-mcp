@@ -33,16 +33,22 @@ Flujo para crear tests:
 2. Usa list_courses y course_topics para obtener el course_id y reutilizar los nombres de temas existentes.
 3. import_test crea el test como BORRADOR (no visible para alumnos). append_questions agrega preguntas a un test existente.
    update_question corrige enunciado, solución, dificultad, formato, config o alternativas de una pregunta
-   (parte de lo actual en get_test).
+   (parte de lo actual en get_test). set_question_image reemplaza su imagen (mismo id, clave y orden).
+   También: create_test/update_test/delete_test, reorder_questions, create_question/delete_question,
+   regrade_question (recorregir tras cambiar la clave), contextos (create_context, update_context, set_context_image),
+   temas (create_topic, delete_topic) y documentos (upload_document, document_download_link).
 4. Si el resultado trae ok=false con problems [{path, message}], corrige exactamente esos puntos y reintenta.
 5. set_test_published hace visible el test a los alumnos: úsalo SOLO si el usuario lo pide explícitamente.
-Análisis: test_results, course_results, student_results, tag_summary y list_attempts. Todos los ids son enteros.
+Corrección de preguntas extensas: pending_grading y grade_answer (un nivel por criterio de la pauta).
+Análisis: test_results, course_results, student_results, tag_summary, list_attempts, list_students, course_students,
+monitor_tags y monitor_students. Todos los ids son enteros.
 Respaldo: export_course descarga todos los tests de un curso como .zip reimportables (en remoto devuelve un enlace
-de descarga: muéstraselo al usuario para que lo abra en su navegador).
+de descarga: descárgalo tú mismo en la carpeta pedida).
 Administración (solo rol ADMIN): usuarios (find_users, get_user, create_users, update_user, set_user_password),
 inscripción por tags (list_tags, get_tag, create_tag, add_students_to_tag, remove_students_from_tag,
 link_tag_to_course, unlink_tag_from_course, delete_tag), cursos (course_access, create_course, update_course,
-delete_course), roles docentes y de monitor, y edubits retroactivos. Un alumno ve un curso si comparte una tag con él.
+delete_course), roles docentes y de monitor, instituciones, configuración de correo y Edubank, y edubits retroactivos.
+Un alumno ve un curso si comparte una tag con él.
 Si una tool responde status=confirmation_required, NO repitas la llamada por tu cuenta: muestra el summary al
 usuario, espera su confirmación explícita y solo entonces repite la llamada con confirm_token.""",
 )
@@ -406,4 +412,4 @@ async def list_attempts(
     )
 
 
-from . import admin  # noqa: E402,F401  registra las tools de administración en `mcp`
+from . import admin, content  # noqa: E402,F401  registran sus tools en `mcp`
