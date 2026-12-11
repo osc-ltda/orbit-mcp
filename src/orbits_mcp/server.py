@@ -307,12 +307,15 @@ async def export_test(test_id: int, save_zip_to: str | None = None) -> dict:
 async def export_course(course_id: int, save_dir: str | None = None) -> dict:
     """Respaldo de todos los tests de un curso (publicados o no): un .zip reimportable por test (test.json + images/).
 
-    En remoto devuelve downloadUrl: un .zip con los .zip de cada test. Muéstraselo al usuario para abrirlo en su
-    navegador; vale 15 minutos y da acceso a las respuestas, así que no lo publiques.
+    En remoto devuelve downloadUrl: un .zip con los .zip de cada test. Descárgalo tú mismo de inmediato
+    (p. ej. `curl -fL -o <carpeta>/curso-<id>.zip "<downloadUrl>"` y luego descomprímelo) en save_dir si lo
+    indicaron, o en la carpeta de trabajo. Vale 15 minutos y da acceso a las respuestas: no lo publiques ni
+    lo muestres salvo que no puedas descargarlo.
 
     Args:
         course_id: curso a respaldar.
-        save_dir: (solo instalación local, obligatorio ahí) carpeta donde guardar los .zip.
+        save_dir: carpeta donde dejar los .zip. En local el servidor los guarda ahí (obligatorio); en remoto es
+            el destino donde debes descargar downloadUrl.
     """
     client = api()
     if pat := _remote_pat():
